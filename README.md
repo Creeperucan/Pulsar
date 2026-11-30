@@ -9,3 +9,5 @@ Shows how much time you spend on each website.
 4. Click **Load unpacked** and choose the `pulsar` folder.
 
 ### NOTE: Don't forget to back up your data after every update!
+
+<img width="309" height="95" alt="image" src="https://github.com/user-attachments/assets/c4eb8565-3ff2-43cd-8b96-d6d583ba282a" />
