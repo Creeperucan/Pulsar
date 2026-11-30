@@ -3,11 +3,14 @@ import {
 } from '../lib/store.js';
 import { siteInfo, readableText } from '../lib/sites.js';
 import { LANGS, t, units, setLang, resolveLang, locale } from '../lib/i18n.js';
-import { rankFor } from '../lib/ranks.js';
+import { rankFor, rankStatus } from '../lib/ranks.js';
 import { checkForUpdate } from '../lib/update.js';
+import { TEST_MODE } from '../lib/config.js';
+import { normalizeSite, matchesRule } from '../lib/exclude.js';
 
 const RANGE_ORDER = ['day', 'week', 'month', 'all'];
 const THEME_ORDER = ['system', 'light', 'dark'];
+const INTERVALS = [15, 30, 60]; // minutes between limit reminders
 
 const state = {
   range: 'day',        // day | week | month
@@ -18,7 +21,9 @@ const state = {
   days: {},
   meta: {},
   sig: '',
-  settings: { lang: 'auto', theme: 'system' },
+  settings: { lang: 'auto', theme: 'system', ranks: true },
+  excluded: [],        // sites that are never counted
+  limits: {},          // daily limit per site, in ms
 };
 
 const $ = (id) => document.getElementById(id);
@@ -74,13 +79,27 @@ function applyLang() {
   buildLangOptions();
 }
 
+const ranksOn = () => state.settings.ranks !== false;
+
 async function loadSettings() {
-  const { settings } = await chrome.storage.local.get('settings');
-  state.settings = { lang: 'auto', theme: 'system', ...(settings || {}) };
+  const { settings, excluded, limits } = await chrome.storage.local.get(['settings', 'excluded', 'limits']);
+  state.settings = { lang: 'auto', theme: 'system', ranks: true, winNotify: false, limitInterval: 30, ...(settings || {}) };
+  state.excluded = Array.isArray(excluded) ? excluded : [];
+  state.limits = limits || {};
 }
 
 function saveSettings() {
   return chrome.storage.local.set({ settings: state.settings });
+}
+
+// 15 -> "15 min", 60 -> "1 h" (units follow the chosen language)
+function intervalText(minutes) {
+  const u = units();
+  return minutes >= 60 ? `${minutes / 60}${u.h}` : `${minutes}${u.m}`;
+}
+
+function currentInterval() {
+  return INTERVALS.includes(state.settings.limitInterval) ? state.settings.limitInterval : 30;
 }
 
 function renderSettings() {
@@ -90,6 +109,73 @@ function renderSettings() {
     b.setAttribute('aria-selected', String(b.dataset.theme === state.settings.theme));
   }
   $('version').textContent = t('version', { v: chrome.runtime.getManifest().version });
+  $('ranksToggle').checked = ranksOn();
+  $('winToggle').checked = state.settings.winNotify === true;
+  $('intervalSeg').style.setProperty('--i', String(INTERVALS.indexOf(currentInterval())));
+  for (const b of $('intervalSeg').querySelectorAll('.seg-btn')) {
+    const minutes = Number(b.dataset.minutes);
+    b.textContent = intervalText(minutes);
+    b.setAttribute('aria-selected', String(minutes === currentInterval()));
+  }
+  renderExcluded();
+}
+
+/* ---------- Excluded sites ---------- */
+
+function showMessage(id, text, isError = false) {
+  const node = $(id);
+  node.textContent = text;
+  node.classList.toggle('err', isError);
+  clearTimeout(node._timer);
+  if (text) node._timer = setTimeout(() => { node.textContent = ''; }, 4500);
+}
+
+function renderExcluded() {
+  const box = $('excludeList');
+  box.replaceChildren();
+  if (!state.excluded.length) {
+    box.append(el('div', 'chips-empty', t('excludedEmpty')));
+    return;
+  }
+  for (const site of state.excluded) {
+    const chip = el('span', 'chip');
+    const remove = el('button', 'chip-x', '×');
+    remove.type = 'button';
+    remove.title = t('remove');
+    remove.setAttribute('aria-label', `${t('remove')} ${site}`);
+    remove.addEventListener('click', () => removeExcluded(site));
+    chip.append(el('span', 'chip-text', site), remove);
+    box.append(chip);
+  }
+}
+
+async function addExcluded() {
+  const input = $('excludeInput');
+  const site = normalizeSite(input.value);
+  if (!site) {
+    showMessage('excludeMsg', t('excludedInvalid'), true);
+    return;
+  }
+  showMessage('excludeMsg', '');
+  input.value = '';
+  if (state.excluded.includes(site)) return;
+
+  state.excluded = [...state.excluded, site].sort();
+  await chrome.storage.local.set({ excluded: state.excluded });
+  renderExcluded();
+
+  // the site may already have saved time: offer to delete it too
+  const hasHistory = Object.values(state.days).some((day) => Object.keys(day).some((k) => matchesRule(k, site)));
+  if (hasHistory && confirm(t('excludedPurge', { site }))) {
+    try { await chrome.runtime.sendMessage({ type: 'purge', rule: site }); } catch { /* ignore */ }
+    await refresh(true);
+  }
+}
+
+async function removeExcluded(site) {
+  state.excluded = state.excluded.filter((s) => s !== site);
+  await chrome.storage.local.set({ excluded: state.excluded });
+  renderExcluded();
 }
 
 /* =====================================================================
@@ -484,7 +570,7 @@ function renderHome() {
     const li = el('li', 'row-item');
     li.style.setProperty('--i', String(Math.min(i, 8)));
     // ranks only exist in "All time" (and only after the first rank at 10 hours)
-    const rank = state.range === 'all' ? rankFor(ms) : null;
+    const rank = state.range === 'all' && ranksOn() ? rankFor(ms) : null;
     const row = el('button', rank ? 'row ranked' : 'row');
     if (rank) {
       row.style.setProperty('--rank-rgb', rank.current.rgb);
@@ -672,18 +758,19 @@ function rankImage(rank, className) {
 function renderRankCard(site) {
   const slot = $('rankSlot');
   slot.replaceChildren();
-  if (state.range !== 'all') return;
+  if (state.range !== 'all' || !ranksOn()) return;
 
   const total = siteTotals(allDayKeys()).get(site) || 0;
-  const r = rankFor(total);
-  if (!r) return;
+  const r = rankStatus(total);
+  const unranked = !r.current;          // under 10 hours: show the way to the first rank
+  const base = r.current || r.next;
 
   const card = el('div', 'rank-card');
-  card.style.setProperty('--rank-rgb', r.current.rgb);
-  card.style.setProperty('--rank-color', r.current.color);
+  card.style.setProperty('--rank-rgb', base.rgb);
+  card.style.setProperty('--rank-color', base.color);
 
   const info = el('div', 'rank-info');
-  info.append(el('div', 'rank-label', t('rank')), el('div', 'rank-name', r.current.name));
+  info.append(el('div', 'rank-label', t('rank')), el('div', 'rank-name', unranked ? t('unranked') : r.current.name));
 
   const progress = el('div', 'rank-progress');
   const bar = el('div', 'bar');
@@ -691,13 +778,87 @@ function renderRankCard(site) {
   fill.style.width = `${Math.max(3, r.progress * 100)}%`;
   bar.append(fill);
   progress.append(bar);
-  if (r.next) progress.append(rankImage(r.next, 'rank-next'));
+  if (r.next && !unranked) progress.append(rankImage(r.next, 'rank-next'));
   info.append(progress);
 
   info.append(el('div', 'rank-left', r.next ? t('rankLeft', { time: fmt(r.remainingMs), rank: r.next.name }) : t('rankMax')));
 
-  card.append(rankImage(r.current, 'rank-badge'), info);
+  card.append(rankImage(base, unranked ? 'rank-badge locked' : 'rank-badge'), info);
   slot.append(card);
+}
+
+/* ---------- Daily limit (per site) ---------- */
+
+let limitFormSite = null; // the site whose limit fields are filled in (so typing is not wiped by a refresh)
+
+function fillLimitInputs(limitMs) {
+  const minutes = Math.round((limitMs || 0) / 60000);
+  $('limitH').value = minutes ? String(Math.floor(minutes / 60)) : '';
+  $('limitM').value = minutes ? String(minutes % 60) : '';
+}
+
+function renderLimitCard(site) {
+  const card = $('limitCard');
+  card.hidden = false;
+
+  const limit = state.limits[site] || 0;
+  if (limitFormSite !== site) {
+    fillLimitInputs(limit);
+    $('limitMsg').textContent = '';
+    limitFormSite = site;
+  }
+  $('limitHUnit').textContent = t('unitH').trim();
+  $('limitMUnit').textContent = t('unitM').trim();
+
+  const used = sum(state.days[dateKey()]?.[site] || []);
+  $('limitBar').hidden = !limit;
+  $('limitClear').hidden = !limit;
+  $('limitHint').hidden = !!limit;
+  $('limitHint').textContent = t('limitHint', { interval: intervalText(currentInterval()) });
+  $('limitUsage').textContent = limit ? t('limitUsage', { used: fmt(used), limit: fmt(limit) }) : '';
+  if (limit) {
+    $('limitBar').classList.toggle('over', used >= limit);
+    $('limitFill').style.width = `${Math.min(100, Math.max(2, (used / limit) * 100))}%`;
+  }
+}
+
+async function saveLimit() {
+  const minutes = (Number.parseInt($('limitH').value, 10) || 0) * 60 + (Number.parseInt($('limitM').value, 10) || 0);
+  if (!Number.isInteger(minutes) || minutes < 1 || minutes > 1440) {
+    showMessage('limitMsg', t('limitInvalid'), true);
+    return;
+  }
+  showMessage('limitMsg', '');
+  state.limits = { ...state.limits, [state.site]: minutes * 60000 };
+  await chrome.storage.local.set({ limits: state.limits });
+  fillLimitInputs(state.limits[state.site]);
+  renderLimitCard(state.site);
+}
+
+async function clearLimit() {
+  const { [state.site]: _removed, ...rest } = state.limits;
+  state.limits = rest;
+  await chrome.storage.local.set({ limits: state.limits });
+  fillLimitInputs(0);
+  showMessage('limitMsg', '');
+  renderLimitCard(state.site);
+}
+
+// Removes the site and ALL its saved data (after a warning)
+async function deleteCurrentSite() {
+  const site = state.site;
+  const { name } = siteInfo(site);
+  if (!confirm(t('deleteSiteConfirm', { site: name === site ? site : `${name} (${site})` }))) return;
+
+  try { await chrome.runtime.sendMessage({ type: 'deleteSite', site }); } catch { /* ignore */ }
+  const data = await getData();
+  state.sig = JSON.stringify(data);
+  state.days = data.days;
+  state.meta = data.meta;
+  state.limits = (await chrome.storage.local.get('limits')).limits || {};
+  iconCache.delete(site);
+  state.site = null;
+  go('home');
 }
 
 function renderDetail() {
@@ -716,6 +877,7 @@ function renderDetail() {
   renderStats(series, total);
   drawChart(series, $('chart'));
   renderRankCard(key);
+  renderLimitCard(key);
 }
 
 /* =====================================================================
@@ -759,6 +921,7 @@ function go(view) {
 
 function openDetail(key) {
   state.site = key;
+  limitFormSite = null;
   go('detail');
 }
 
@@ -816,6 +979,50 @@ $('themeSeg').addEventListener('click', async (e) => {
   await saveSettings();
 });
 
+$('ranksToggle').addEventListener('change', async (e) => {
+  state.settings.ranks = e.target.checked;
+  render();
+  await saveSettings();
+});
+
+$('winToggle').addEventListener('change', async (e) => {
+  state.settings.winNotify = e.target.checked;
+  await saveSettings();
+  showMessage('winMsg', '');
+  if (!e.target.checked) return;
+  // send a test right away so you can see whether Windows lets it through
+  let ok = false;
+  try { ok = (await chrome.runtime.sendMessage({ type: 'testNotify' }))?.ok === true; } catch { /* ignore */ }
+  if (!ok) showMessage('winMsg', t('winBlocked'), true);
+});
+
+$('intervalSeg').addEventListener('click', async (e) => {
+  const btn = e.target.closest('.seg-btn');
+  if (!btn) return;
+  state.settings.limitInterval = Number(btn.dataset.minutes);
+  render();
+  await saveSettings();
+});
+
+$('deleteSite').addEventListener('click', deleteCurrentSite);
+$('limitSave').addEventListener('click', saveLimit);
+$('limitClear').addEventListener('click', clearLimit);
+for (const id of ['limitH', 'limitM']) {
+  $(id).addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') saveLimit();
+  });
+}
+
+$('excludeAdd').addEventListener('click', addExcluded);
+$('excludeInput').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') addExcluded();
+});
+
+// Export / import happens on its own page (a popup closes when a file window opens)
+$('openBackup').addEventListener('click', () => {
+  chrome.tabs.create({ url: chrome.runtime.getURL('popup/backup.html') });
+});
+
 $('reset').addEventListener('click', async () => {
   if (!confirm(t('resetConfirm'))) return;
   try { await chrome.runtime.sendMessage({ type: 'reset' }); } catch { /* ignore */ }
@@ -867,4 +1074,34 @@ async function showUpdate() {
   } catch (e) { /* the update check must never break the popup */ }
 }
 
+/* ---------- Test mode (TEST_MODE in lib/config.js) ---------- */
+
+function setupTestMode() {
+  if (!TEST_MODE) return;
+  $('testCard').hidden = false;
+  $('testCard').addEventListener('click', async (e) => {
+    const btn = e.target.closest('[data-test]');
+    if (!btn) return;
+    const action = btn.dataset.test;
+    if (action === 'updateBanner') {
+      $('updateBanner').href = 'https://github.com/Creeperucan/Pulsar/releases';
+      $('updateText').textContent = t('updateAvailable', { v: '99.0.0' });
+      $('updateBanner').hidden = false;
+      $('updateDot').hidden = false;
+      return showMessage('testMsg', 'Fake update banner shown.');
+    }
+    if (action === 'updateCheck') {
+      try {
+        const latest = await checkForUpdate(true);
+        showMessage('testMsg', latest ? `Newer version found: ${latest.version}` : 'No newer version on GitHub.');
+      } catch (err) { showMessage('testMsg', `Check failed: ${err.message}`, true); }
+      return;
+    }
+    let res = null;
+    try { res = await chrome.runtime.sendMessage({ type: 'test', action }); } catch { /* ignore */ }
+    showMessage('testMsg', res?.ok === false ? 'Blocked or failed (see the service worker console).' : 'Done.', res?.ok === false);
+  });
+}
+
+setupTestMode();
 init();

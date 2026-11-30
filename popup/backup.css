@@ -1,0 +1,14 @@
+/* The backup page opens in a normal browser tab, so it is wider than the popup. */
+body.page { width: auto; min-height: 100vh; display: block; }
+.wrap { max-width: 460px; margin: 0 auto; padding: 32px 16px 48px; }
+.page-head { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; }
+.page-head .logo { width: 40px; height: 40px; filter: drop-shadow(0 2px 4px rgba(10, 141, 167, 0.3)); }
+.page-head h1 { font-size: 19px; font-weight: 600; line-height: 1.2; }
+.page-head p { font-size: 13px; color: var(--muted); }
+.page .set-card { padding: 16px; margin-bottom: 12px; }
+.page .set-hint { margin: 0 0 12px; font-size: 13px; line-height: 1.5; }
+.btn-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.page .btn-primary, .page .btn-soft { padding: 9px 16px; }
+.page .set-msg { min-height: 18px; margin-top: 10px; font-size: 13px; }
+.drop.over { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(20, 176, 204, 0.2); }
+.page .version { justify-content: center; padding-top: 6px; }

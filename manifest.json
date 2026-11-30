@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Pulsar",
-  "version": "1.0.0",
+  "version": "1.0.5",
   "description": "Shows how much time you spend on each website.",
   "permissions": [
     "tabs",
@@ -9,10 +9,12 @@
     "alarms",
     "idle",
     "favicon",
-    "unlimitedStorage"
+    "unlimitedStorage",
+    "scripting",
+    "notifications"
   ],
   "host_permissions": [
-    "https://api.github.com/*"
+    "<all_urls>"
   ],
   "background": {
     "service_worker": "background.js",

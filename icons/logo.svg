@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" fill="none">
+  <defs>
+    <linearGradient id="beamA" gradientUnits="userSpaceOnUse" x1="50" y1="44" x2="50" y2="4">
+      <stop offset="0" stop-color="#5fe3f2"/>
+      <stop offset="1" stop-color="#0a8da7" stop-opacity="0.85"/>
+    </linearGradient>
+    <linearGradient id="beamB" gradientUnits="userSpaceOnUse" x1="50" y1="56" x2="50" y2="96">
+      <stop offset="0" stop-color="#5fe3f2"/>
+      <stop offset="1" stop-color="#0a8da7" stop-opacity="0.85"/>
+    </linearGradient>
+    <radialGradient id="core" cx="0.4" cy="0.35" r="0.8">
+      <stop offset="0" stop-color="#d9fbff"/>
+      <stop offset="0.45" stop-color="#2cc6dc"/>
+      <stop offset="1" stop-color="#0a7f99"/>
+    </radialGradient>
+  </defs>
+  <g transform="rotate(45 50 50)">
+    <!-- orbit ring (behind everything) -->
+    <ellipse cx="50" cy="50" rx="34" ry="12" stroke="#2cc6dc" stroke-width="2.6" opacity="0.75" transform="rotate(90 50 50)"/>
+    <!-- the two beams: narrow at the star, wide at the tip -->
+    <path d="M46.5 40 L40 8 Q50 3 60 8 L53.5 40 Z" fill="url(#beamA)"/>
+    <path d="M53.5 60 L60 92 Q50 97 40 92 L46.5 60 Z" fill="url(#beamB)"/>
+    <!-- the star -->
+    <circle cx="50" cy="50" r="12" fill="url(#core)"/>
+    <circle cx="50" cy="50" r="4.2" fill="#fff" opacity="0.92"/>
+  </g>
+</svg>
