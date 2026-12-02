@@ -13,7 +13,7 @@ The rank system is intended solely for entertainment purposes and is only visibl
 
 Ranks for other games will be added in the future; currently, only VALORANT ranks are available.
 
-## Install & Update
+# Install & Update
 > [!IMPORTANT]
 > If you're updating, don't delete your old file—just overwrite it. That way, you won't have to reload your data. However, don't forget to back up your data to your device in JSON and CSV formats.
 
